@@ -1,208 +1,183 @@
 package com.jarvis.assistant
 
-import android.Manifest
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
-import android.os.Bundle
-import android.speech.RecognizerIntent
-import android.speech.tts.TextToSpeech
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import kotlinx.coroutines.launch
-import java.util.Locale
 
-class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
+// F.R.I.D.A.Y. / Arc-Reactor Color Palette
+private val HudBgDark = Color(0xFF030712)
+private val HudBgAccent = Color(0xFF081421)
+private val HudCyan = Color(0xFF00F0FF)
+private val HudTeal = Color(0xFF0088AA)
+private val HudGlass = Color(0x1A00F0FF)
+private val HudBorder = Color(0x4D00F0FF)
 
-    private lateinit var brain: JarvisBrain
-    private lateinit var controller: DeviceController
-    private var tts: TextToSpeech? = null
-
-    private val micPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) startWakeWordService()
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        brain = JarvisBrain(this)
-        controller = DeviceController(this)
-        tts = TextToSpeech(this, this)
-
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            startWakeWordService()
-        } else {
-            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        }
-
-        setContent {
-            JarvisApp(
-                brain = brain,
-                controller = controller,
-                onSpeak = { speak(it) },
-                onStartVoiceInput = { launchSpeechRecognizer() }
-            )
-        }
-    }
-
-    private fun startWakeWordService() {
-        val serviceIntent = Intent(this, JarvisForegroundService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(serviceIntent)
-        } else {
-            startService(serviceIntent)
-        }
-    }
-
-    private fun launchSpeechRecognizer() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "te-IN")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Cheppu Teja, nenu vintunnanu...")
-        }
-        try {
-            startActivityForResult(intent, 200)
-        } catch (_: Exception) {}
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 200 && resultCode == RESULT_OK) {
-            val results = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            val spoken = results?.firstOrNull() ?: return
-            lastSpokenText.value = spoken
-        }
-    }
-
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            tts?.language = Locale("en", "IN")
-        }
-    }
-
-    private fun speak(text: String) {
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_tts")
-    }
-
-    override fun onDestroy() {
-        tts?.stop()
-        tts?.shutdown()
-        super.onDestroy()
-    }
-
-    companion object {
-        val lastSpokenText = mutableStateOf("")
-    }
-}
+data class ChatMessage(val text: String, val isUser: Boolean)
 
 @Composable
-fun JarvisApp(
-    brain: JarvisBrain,
-    controller: DeviceController,
-    onSpeak: (String) -> Unit,
-    onStartVoiceInput: () -> Unit
+fun JarvisHudScreen(
+    statusText: String = "ONLINE",
+    isListening: Boolean = false,
+    messages: List<ChatMessage>,
+    onSendMessage: (String) -> Unit,
+    onMicClick: () -> Unit,
+    onSettingsClick: () -> Unit
 ) {
-    val scope = rememberCoroutineScope()
-    var messages by remember { mutableStateOf(brain.getHistory()) }
-    var input by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("IDLE") }
-    var showSettings by remember { mutableStateOf(false) }
-    var apiKeyInput by remember { mutableStateOf(brain.geminiApiKey) }
-
-    val spoken by MainActivity.lastSpokenText
-    LaunchedEffect(spoken) {
-        if (spoken.isNotBlank()) {
-            val text = spoken
-            MainActivity.lastSpokenText.value = ""
-            status = "THINKING"
-            val deviceReply = controller.handleCommand(text)
-            val reply = if (deviceReply != null) {
-                brain.saveMessage("user", text)
-                brain.saveMessage("jarvis", deviceReply)
-                deviceReply
-            } else {
-                brain.processQuery(text)
-            }
-            messages = brain.getHistory()
-            status = "SPEAKING"
-            onSpeak(reply)
-            status = "IDLE"
-        }
-    }
+    var inputText by remember { mutableStateOf("") }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF070B14))
-            .padding(16.dp)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(HudBgDark, HudBgAccent, HudBgDark)
+                )
+            )
+            .systemBarsPadding()
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Top Glassmorphic Status Bar
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(HudGlass)
+                    .border(1.dp, HudBorder, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column {
-                    Text("J.A.R.V.I.S", color = Color(0xFF00E5FF), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text("Status: $status", color = Color(0xFF64B5F6), fontSize = 12.sp)
+                    Text(
+                        text = "F.R.I.D.A.Y.",
+                        color = HudCyan,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 3.sp
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (isListening) Color(0xFF00FF88) else HudCyan)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "STATUS // $statusText",
+                            color = Color.White.copy(alpha = 0.75f),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 1.sp
+                        )
+                    }
                 }
-                IconButton(onClick = { showSettings = true }) {
-                    Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color(0xFF00E5FF))
+                IconButton(
+                    onClick = onSettingsClick,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(HudCyan.copy(alpha = 0.12f))
+                        .border(1.dp, HudBorder, CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Settings",
+                        tint = HudCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                JarvisOrb(isActive = status != "IDLE")
-            }
+            // Holographic Arc-Reactor Core
+            FridayCoreOrb(
+                isListening = isListening,
+                modifier = Modifier.size(190.dp)
+            )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
+            // Sleek Chat Feed
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(vertical = 8.dp)
             ) {
                 items(messages) { msg ->
-                    val isUser = msg.role == "user"
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+                        horizontalArrangement = if (msg.isUser) Arrangement.End else Arrangement.Start
                     ) {
                         Box(
                             modifier = Modifier
-                                .background(
-                                    if (isUser) Color(0xFF1565C0) else Color(0xFF111C2E),
-                                    RoundedCornerShape(12.dp)
+                                .widthIn(max = 290.dp)
+                                .clip(
+                                    RoundedCornerShape(
+                                        topStart = 16.dp,
+                                        topEnd = 16.dp,
+                                        bottomStart = if (msg.isUser) 16.dp else 4.dp,
+                                        bottomEnd = if (msg.isUser) 4.dp else 16.dp
+                                    )
                                 )
-                                .padding(12.dp)
+                                .background(
+                                    if (msg.isUser) HudTeal.copy(alpha = 0.35f)
+                                    else Color(0xFF0A1929).copy(alpha = 0.85f)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (msg.isUser) HudCyan.copy(alpha = 0.5f) else HudBorder,
+                                    shape = RoundedCornerShape(
+                                        topStart = 16.dp,
+                                        topEnd = 16.dp,
+                                        bottomStart = if (msg.isUser) 16.dp else 4.dp,
+                                        bottomEnd = if (msg.isUser) 4.dp else 16.dp
+                                    )
+                                )
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
-                            Text(msg.text, color = Color.White, fontSize = 14.sp)
+                            Text(
+                                text = msg.text,
+                                color = Color.White.copy(alpha = 0.92f),
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp
+                            )
                         }
                     }
                 }
@@ -210,107 +185,160 @@ fun JarvisApp(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text("Type or speak...", color = Color.Gray) },
-                    modifier = Modifier.weight(1f),
-                    colors = OutlinedTextFieldDefaults.colors(
+            // Floating Command Pill
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(Color(0xFF07131E).copy(alpha = 0.95f))
+                    .border(1.dp, HudBorder, RoundedCornerShape(30.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextField(
+                    value = inputText,
+                    onValueChange = { inputText = it },
+                    placeholder = {
+                        Text(
+                            "Speak or type command...",
+                            color = Color.White.copy(alpha = 0.45f),
+                            fontSize = 14.sp
+                        )
+                    },
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
                         focusedTextColor = Color.White,
                         unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color(0xFF00E5FF),
-                        unfocusedBorderColor = Color(0xFF263859)
-                    )
+                        cursorColor = HudCyan
+                    ),
+                    modifier = Modifier.weight(1f),
+                    singleLine = true
                 )
-                IconButton(onClick = {
-                    if (input.isNotBlank()) {
-                        val query = input
-                        input = ""
-                        scope.launch {
-                            status = "THINKING"
-                            val deviceReply = controller.handleCommand(query)
-                            val reply = if (deviceReply != null) {
-                                brain.saveMessage("user", query)
-                                brain.saveMessage("jarvis", deviceReply)
-                                deviceReply
-                            } else {
-                                brain.processQuery(query)
-                            }
-                            messages = brain.getHistory()
-                            status = "SPEAKING"
-                            onSpeak(reply)
-                            status = "IDLE"
+
+                IconButton(
+                    onClick = {
+                        if (inputText.isNotBlank()) {
+                            onSendMessage(inputText.trim())
+                            inputText = ""
                         }
                     }
-                }) {
-                    Icon(Icons.Default.Send, contentDescription = "Send", tint = Color(0xFF00E5FF))
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Send,
+                        contentDescription = "Send",
+                        tint = HudCyan
+                    )
                 }
-                IconButton(onClick = onStartVoiceInput) {
-                    Icon(Icons.Default.Mic, contentDescription = "Voice", tint = Color(0xFF00E5FF))
+
+                IconButton(
+                    onClick = onMicClick,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(if (isListening) HudCyan else HudCyan.copy(alpha = 0.18f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = "Mic",
+                        tint = if (isListening) HudBgDark else HudCyan
+                    )
                 }
             }
         }
     }
-
-    if (showSettings) {
-        AlertDialog(
-            onDismissRequest = { showSettings = false },
-            containerColor = Color(0xFF0F172A),
-            title = { Text("JARVIS Settings", color = Color(0xFF00E5FF)) },
-            text = {
-                Column {
-                    Text("Gemini API Key:", color = Color.White, fontSize = 13.sp)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = apiKeyInput,
-                        onValueChange = { apiKeyInput = it },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    TextButton(onClick = {
-                        brain.clearHistory()
-                        messages = mutableListOf()
-                    }) {
-                        Text("Clear Chat History", color = Color(0xFFEF5350))
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    brain.geminiApiKey = apiKeyInput
-                    showSettings = false
-                }) {
-                    Text("Save")
-                }
-            }
-        )
-    }
 }
 
 @Composable
-fun JarvisOrb(isActive: Boolean) {
-    val infiniteTransition = rememberInfiniteTransition(label = "orb")
+fun FridayCoreOrb(
+    isListening: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "hud_orb")
+    val outerAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isListening) 3500 else 10000, easing = LinearEasing)
+        ),
+        label = "outer_rot"
+    )
+    val innerAngle by infiniteTransition.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isListening) 2500 else 7000, easing = LinearEasing)
+        ),
+        label = "inner_rot"
+    )
     val pulse by infiniteTransition.animateFloat(
-        initialValue = 0.9f,
-        targetValue = if (isActive) 1.15f else 1.0f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        initialValue = 0.88f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isListening) 600 else 1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
         label = "pulse"
     )
 
-    Canvas(modifier = Modifier.size(130.dp)) {
-        val radius = size.minDimension / 2 * pulse
+    Canvas(modifier = modifier) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val radius = size.minDimension / 2f
+
+        // Ambient glow behind core
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0xFF00E5FF), Color(0xFF004D7A), Color.Transparent)
+                colors = listOf(HudCyan.copy(alpha = if (isListening) 0.45f else 0.25f), Color.Transparent),
+                center = center,
+                radius = radius * pulse
             ),
-            radius = radius
+            radius = radius * pulse,
+            center = center
         )
+
+        // Outer segmented rotating ring
+        rotate(outerAngle, pivot = center) {
+            val arcRadius = radius * 0.88f
+            for (i in 0 until 3) {
+                drawArc(
+                    color = HudCyan.copy(alpha = 0.85f),
+                    startAngle = i * 120f,
+                    sweepAngle = 70f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - arcRadius, center.y - arcRadius),
+                    size = Size(arcRadius * 2, arcRadius * 2),
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+        }
+
+        // Inner counter-rotating dashed ring
+        rotate(innerAngle, pivot = center) {
+            val innerRadius = radius * 0.68f
+            for (i in 0 until 6) {
+                drawArc(
+                    color = HudTeal.copy(alpha = 0.9f),
+                    startAngle = i * 60f,
+                    sweepAngle = 32f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - innerRadius, center.y - innerRadius),
+                    size = Size(innerRadius * 2, innerRadius * 2),
+                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+        }
+
+        // Core plasma sphere
         drawCircle(
-            color = Color(0xFF00E5FF),
-            radius = radius * 0.65f,
-            style = Stroke(width = 4f)
+            brush = Brush.radialGradient(
+                colors = listOf(Color.White, HudCyan, HudTeal.copy(alpha = 0.4f), Color.Transparent),
+                center = center,
+                radius = radius * 0.42f * pulse
+            ),
+            radius = radius * 0.42f * pulse,
+            center = center
         )
     }
 }
