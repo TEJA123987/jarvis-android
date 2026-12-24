@@ -1,5 +1,8 @@
 package com.jarvis.assistant
 
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -17,7 +20,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -31,7 +33,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// F.R.I.D.A.Y. / Arc-Reactor Color Palette
 private val HudBgDark = Color(0xFF030712)
 private val HudBgAccent = Color(0xFF081421)
 private val HudCyan = Color(0xFF00F0FF)
@@ -39,13 +40,43 @@ private val HudTeal = Color(0xFF0088AA)
 private val HudGlass = Color(0x1A00F0FF)
 private val HudBorder = Color(0x4D00F0FF)
 
-data class ChatMessage(val text: String, val isUser: Boolean)
+// Renamed to HudMessage so it doesn't conflict with ChatMessage in JarvisBrain.kt
+data class HudMessage(val text: String, val isUser: Boolean)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            val messages = remember {
+                mutableStateListOf(
+                    HudMessage("Systems online, boss. F.R.I.D.A.Y. HUD initialized.", isUser = false)
+                )
+            }
+            var isListening by remember { mutableStateOf(false) }
+
+            JarvisHudScreen(
+                statusText = if (isListening) "LISTENING" else "ONLINE",
+                isListening = isListening,
+                messages = messages,
+                onSendMessage = { text ->
+                    messages.add(HudMessage(text, isUser = true))
+                },
+                onMicClick = {
+                    isListening = !isListening
+                },
+                onSettingsClick = {
+                    // Settings dialog hook
+                }
+            )
+        }
+    }
+}
 
 @Composable
 fun JarvisHudScreen(
     statusText: String = "ONLINE",
     isListening: Boolean = false,
-    messages: List<ChatMessage>,
+    messages: List<HudMessage>,
     onSendMessage: (String) -> Unit,
     onMicClick: () -> Unit,
     onSettingsClick: () -> Unit
@@ -68,7 +99,6 @@ fun JarvisHudScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Glassmorphic Status Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -124,7 +154,6 @@ fun JarvisHudScreen(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Holographic Arc-Reactor Core
             FridayCoreOrb(
                 isListening = isListening,
                 modifier = Modifier.size(190.dp)
@@ -132,7 +161,6 @@ fun JarvisHudScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Sleek Chat Feed
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
@@ -185,7 +213,6 @@ fun JarvisHudScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Floating Command Pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -287,7 +314,6 @@ fun FridayCoreOrb(
         val center = Offset(size.width / 2f, size.height / 2f)
         val radius = size.minDimension / 2f
 
-        // Ambient glow behind core
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(HudCyan.copy(alpha = if (isListening) 0.45f else 0.25f), Color.Transparent),
@@ -298,7 +324,6 @@ fun FridayCoreOrb(
             center = center
         )
 
-        // Outer segmented rotating ring
         rotate(outerAngle, pivot = center) {
             val arcRadius = radius * 0.88f
             for (i in 0 until 3) {
@@ -314,7 +339,6 @@ fun FridayCoreOrb(
             }
         }
 
-        // Inner counter-rotating dashed ring
         rotate(innerAngle, pivot = center) {
             val innerRadius = radius * 0.68f
             for (i in 0 until 6) {
@@ -330,7 +354,6 @@ fun FridayCoreOrb(
             }
         }
 
-        // Core plasma sphere
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(Color.White, HudCyan, HudTeal.copy(alpha = 0.4f), Color.Transparent),
